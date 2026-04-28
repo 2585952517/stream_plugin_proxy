@@ -137,7 +137,8 @@ unsafe fn direct_body_call(
                 let result = f(ctx_ptr, std::ptr::null_mut(), &mut out_ptr, &mut out_len, eos);
 
                 if !out_ptr.is_null() && out_len > 0 {
-                    *body = Some(bytes::Bytes::copy_from_slice(std::slice::from_raw_parts(out_ptr, out_len)));
+                    let data = unsafe { std::slice::from_raw_parts(out_ptr, out_len).to_vec() };
+                    *body = Some(bytes::Bytes::from(data));
                 } else if out_len == 0 {
                     *body = None;
                 }
