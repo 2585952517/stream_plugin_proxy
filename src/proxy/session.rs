@@ -16,22 +16,22 @@ impl ProxySession {
     }
 
     pub fn set_plugin_context(&self, ctx: PluginContext) {
-        let mut guard = self.plugin_ctx.lock().unwrap();
+        let mut guard = self.plugin_ctx.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(Arc::new(ctx));
     }
 
-    pub fn plugin_context(&self) -> Arc<PluginContext> {
-        let guard = self.plugin_ctx.lock().unwrap();
-        guard.as_ref().expect("PluginContext not set").clone()
+    pub fn plugin_context(&self) -> Option<Arc<PluginContext>> {
+        let guard = self.plugin_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().cloned()
     }
 
     pub fn set_handled(&self) {
-        let mut h = self.handled.lock().unwrap();
+        let mut h = self.handled.lock().unwrap_or_else(|e| e.into_inner());
         *h = true;
     }
 
     pub fn is_handled(&self) -> bool {
-        *self.handled.lock().unwrap()
+        *self.handled.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn as_ptr(&self) -> *mut std::ffi::c_void {

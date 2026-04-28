@@ -1,7 +1,5 @@
 use bytes::BytesMut;
 use std::collections::HashMap;
-use std::os::raw::c_char;
-use std::sync::{Arc, Mutex};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,69 +34,48 @@ impl TypedValue {
     }
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct PluginContext {
-    ctx_data: Arc<Mutex<HashMap<String, TypedValue>>>,
-    response_body: Arc<Mutex<BytesMut>>,
-}
-
-impl Clone for PluginContext {
-    fn clone(&self) -> Self {
-        Self {
-            ctx_data: Arc::clone(&self.ctx_data),
-            response_body: Arc::clone(&self.response_body),
-        }
-    }
+    ctx_data: HashMap<String, TypedValue>,
+    response_body: BytesMut,
 }
 
 impl PluginContext {
     pub fn new() -> Self {
         Self {
-            ctx_data: Arc::new(Mutex::new(HashMap::new())),
-            response_body: Arc::new(Mutex::new(BytesMut::new())),
+            ctx_data: HashMap::new(),
+            response_body: BytesMut::new(),
         }
     }
 
-    pub fn update_ctx(&self, key: &str, value: TypedValue) {
-        let mut ctx = self.ctx_data.lock().unwrap();
+    pub fn update_ctx(&mut self, key: &str, value: TypedValue) {
         if value.vtype == TypedValueType::Null {
-            ctx.remove(key);
-        } else if ctx.len() < 256 || ctx.contains_key(key) {
-            ctx.insert(key.to_string(), value);
+            self.ctx_data.remove(key);
+        } else if self.ctx_data.len() < 256 || self.ctx_data.contains_key(key) {
+            self.ctx_data.insert(key.to_string(), value);
         } else {
             tracing::warn!(key = key, "PluginContext key limit reached (256), dropping update");
         }
     }
 
-    pub fn get_ctx(&self, key: &str) -> Option<TypedValue> {
-        let ctx = self.ctx_data.lock().unwrap();
-        ctx.get(key).cloned()
+    pub fn get_ctx(&self, key: &str) -> Option<&TypedValue> {
+        self.ctx_data.get(key)
     }
 
     pub fn get_body_len(&self) -> usize {
-        let body = self.response_body.lock().unwrap();
-        body.len()
+        self.response_body.len()
     }
 
-    pub fn modify_body(&self, data: &[u8]) -> bool {
-        let mut body = self.response_body.lock().unwrap();
-        body.clear();
-        body.extend_from_slice(data);
-        true
+    pub fn modify_body(&mut self, data: &[u8]) {
+        self.response_body.clear();
+        self.response_body.extend_from_slice(data);
     }
 
     pub fn get_body(&self) -> Vec<u8> {
-        let body = self.response_body.lock().unwrap();
-        body.to_vec()
+        self.response_body.to_vec()
     }
-}
 
-unsafe impl Send for PluginContext {}
-unsafe impl Sync for PluginContext {}
-
-#[repr(C)]
-pub struct PluginContextAPI {
-    pub update_ctx: unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char, *const TypedValue),
-    pub get_ctx: unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char) -> *const TypedValue,
-    pub get_body_len: unsafe extern "C" fn(*mut std::ffi::c_void) -> usize,
-    pub modify_body: unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char, usize) -> i32,
+    pub fn as_ptr(&self) -> *mut std::ffi::c_void {
+        self as *const _ as *mut std::ffi::c_void
+    }
 }
