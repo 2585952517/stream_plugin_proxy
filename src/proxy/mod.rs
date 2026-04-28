@@ -7,6 +7,7 @@ use pingora::proxy::http_proxy_service_with_name;
 use pingora::services::Service;
 use pingora::server::configuration::ServerConf;
 use std::sync::Arc;
+use http::HeaderMap;
 
 use crate::plugin::context::PluginContext;
 use crate::plugin::filter_chain::{FilterChain, FilterPlugin};
@@ -50,6 +51,25 @@ impl ProxyHttp for ProxyServer {
     ) -> Result<Box<HttpPeer>, Box<Error>> {
         let addr = format!("{}:{}", self.upstream_host, self.upstream_port);
         Ok(Box::new(HttpPeer::new(addr, false, "upstream".to_string())))
+    }
+
+    async fn early_request_filter(
+        &self,
+        session: &mut Session,
+        ctx: &mut Self::CTX,
+    ) -> Result<(), Box<Error>> {
+        let result = self.filter_chain.call_hook(
+            HookType::EarlyRequestFilter,
+            &ctx.plugin_ctx,
+        );
+
+        match result {
+            HookResult::Skip => {
+                session.respond_error(403).await?;
+                Ok(())
+            }
+            HookResult::Continue => Ok(()),
+        }
     }
 
     async fn request_filter(
@@ -136,6 +156,64 @@ impl ProxyHttp for ProxyServer {
             end_of_stream,
         );
         Ok(None)
+    }
+
+    async fn response_filter(
+        &self,
+        _session: &mut Session,
+        _upstream_response: &mut pingora::http::ResponseHeader,
+        ctx: &mut Self::CTX,
+    ) -> Result<(), Box<Error>> {
+        let _ = self.filter_chain.call_hook(
+            HookType::ResponseFilter,
+            &ctx.plugin_ctx,
+        );
+        Ok(())
+    }
+
+    fn response_body_filter(
+        &self,
+        _session: &mut Session,
+        body: &mut Option<bytes::Bytes>,
+        end_of_stream: bool,
+        ctx: &mut Self::CTX,
+    ) -> Result<Option<std::time::Duration>, Box<Error>> {
+        let _ = self.filter_chain.call_body_hook(
+            HookType::ResponseBodyFilter,
+            &ctx.plugin_ctx,
+            body,
+            end_of_stream,
+        );
+        Ok(None)
+    }
+
+    async fn response_trailer_filter(
+        &self,
+        _session: &mut Session,
+        _upstream_trailers: &mut HeaderMap,
+        ctx: &mut Self::CTX,
+    ) -> Result<Option<bytes::Bytes>, Box<Error>> {
+        let _ = self.filter_chain.call_hook(
+            HookType::ResponseTrailerFilter,
+            &ctx.plugin_ctx,
+        );
+        Ok(None)
+    }
+
+    async fn request_body_filter(
+        &self,
+        _session: &mut Session,
+        body: &mut Option<bytes::Bytes>,
+        end_of_stream: bool,
+        ctx: &mut Self::CTX,
+    ) -> Result<(), Box<Error>> {
+        let _ = self.filter_chain.call_body_hook(
+            HookType::RequestBodyFilter,
+            &ctx.plugin_ctx,
+            body,
+            end_of_stream,
+        );
+        Ok(())
     }
 }
 
