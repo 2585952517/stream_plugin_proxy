@@ -6,6 +6,10 @@ use super::hooks::{HookResult, HookType};
 use super::loader::PluginLoader;
 use crate::plugin::context::PluginContext;
 
+unsafe extern "C" {
+    fn free(ptr: *mut std::ffi::c_void);
+}
+
 pub struct FilterPlugin {
     pub name: String,
     pub loader: Arc<PluginLoader>,
@@ -162,6 +166,11 @@ unsafe fn direct_body_call(
 
                 if !out_ptr.is_null() && out_len > 0 {
                     let data = unsafe { std::slice::from_raw_parts(out_ptr, out_len).to_vec() };
+                    // Free the C-heap buffer allocated by the plugin (e.g. C.CBytes in Go).
+                    // Only free if the plugin wrote a new pointer; the original ptr belongs to Bytes.
+                    if out_ptr != ptr {
+                        unsafe { free(out_ptr as *mut std::ffi::c_void) };
+                    }
                     *body = Some(Bytes::from(data));
                 } else if out_len == 0 {
                     *body = None;

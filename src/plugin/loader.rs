@@ -4,6 +4,10 @@ use std::os::raw::c_char;
 
 use super::hooks::HookType;
 
+unsafe extern "C" {
+    fn free(ptr: *mut std::ffi::c_void);
+}
+
 pub struct PluginLoader {
     lib: Library,
 }
@@ -23,12 +27,13 @@ impl PluginLoader {
             unsafe { self.lib.get(b"plugin_version") }
                 .map_err(|e| LoaderError::Symbol("plugin_version".into(), e.to_string()))?;
 
-        let name = unsafe {
-            CStr::from_ptr(name_fn()).to_string_lossy().into_owned()
-        };
-        let version = unsafe {
-            CStr::from_ptr(version_fn()).to_string_lossy().into_owned()
-        };
+        let name_ptr = unsafe { name_fn() };
+        let name = unsafe { CStr::from_ptr(name_ptr).to_string_lossy().into_owned() };
+        unsafe { free(name_ptr as *mut std::ffi::c_void) };
+
+        let version_ptr = unsafe { version_fn() };
+        let version = unsafe { CStr::from_ptr(version_ptr).to_string_lossy().into_owned() };
+        unsafe { free(version_ptr as *mut std::ffi::c_void) };
 
         Ok((name, version))
     }
