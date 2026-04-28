@@ -15,13 +15,27 @@ fn main() {
             .add_directive("stream_plugin_proxy=info".parse().unwrap()))
         .init();
 
-    let config = AppConfig::load("config.yaml")
-        .expect("Failed to load config");
+    let config = match AppConfig::load("config.yaml") {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to load config");
+            std::process::exit(1);
+        }
+    };
+
+    tracing::info!(host = %config.upstream.host, port = %config.upstream.port, "Starting proxy");
 
     let proxy = ProxyServer::from_config(&config);
     let service = proxy.create_service_with_name("stream_plugin_proxy");
 
-    let mut server = Server::new(None).expect("Failed to create server");
+    let mut server = match Server::new(None) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!(error = %e, "Failed to create server");
+            std::process::exit(1);
+        }
+    };
+
     server.add_service(service);
     server.bootstrap();
     server.run_forever();
