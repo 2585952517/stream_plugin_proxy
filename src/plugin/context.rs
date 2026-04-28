@@ -41,6 +41,15 @@ pub struct PluginContext {
     response_body: Arc<Mutex<BytesMut>>,
 }
 
+impl Clone for PluginContext {
+    fn clone(&self) -> Self {
+        Self {
+            ctx_data: Arc::clone(&self.ctx_data),
+            response_body: Arc::clone(&self.response_body),
+        }
+    }
+}
+
 impl PluginContext {
     pub fn new() -> Self {
         Self {
@@ -53,8 +62,10 @@ impl PluginContext {
         let mut ctx = self.ctx_data.lock().unwrap();
         if value.vtype == TypedValueType::Null {
             ctx.remove(key);
-        } else {
+        } else if ctx.len() < 256 || ctx.contains_key(key) {
             ctx.insert(key.to_string(), value);
+        } else {
+            tracing::warn!(key = key, "PluginContext key limit reached (256), dropping update");
         }
     }
 

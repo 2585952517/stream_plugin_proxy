@@ -1,9 +1,9 @@
 filter_chain:
-  - name: sample
-    path: ./plugins/libsample.so
+  - name: anthropic-openai-filter
+    path: ./plugins/libanthropic_filter.so
     hooks:
-      - request_filter
-      - response_body_filter
+      - request_body_filter
+      - upstream_response_body_filter
 
 submit_plugins: []
 

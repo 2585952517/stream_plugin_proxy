@@ -29,7 +29,7 @@ pub struct ProxyContext {
 impl Clone for ProxyContext {
     fn clone(&self) -> Self {
         ProxyContext {
-            plugin_ctx: PluginContext::new(),
+            plugin_ctx: self.plugin_ctx.clone(),
         }
     }
 }
@@ -97,7 +97,7 @@ impl ProxyHttp for ProxyServer {
         _e: Option<&Error>,
         ctx: &mut Self::CTX,
     ) {
-        self.submitter.trigger(HookType::Logging, &mut ctx.plugin_ctx);
+        self.submitter.trigger(HookType::Logging, &ctx.plugin_ctx).await;
     }
 
     async fn upstream_request_filter(
@@ -228,7 +228,7 @@ impl ProxyServer {
                 let hooks: Vec<HookType> = cfg.hooks.iter()
                     .filter_map(|h| HookType::from_str(h))
                     .collect();
-                Some(FilterPlugin { name: cfg.name.clone(), loader, hooks })
+                Some(FilterPlugin::new(cfg.name.clone(), loader, hooks))
             })
             .collect();
 
