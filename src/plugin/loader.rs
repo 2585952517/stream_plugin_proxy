@@ -1,0 +1,78 @@
+use libloading::{Library, Symbol};
+use std::ffi::CStr;
+use std::os::raw::c_char;
+
+use super::hooks::HookType;
+
+pub struct PluginLoader {
+    lib: Library,
+}
+
+impl PluginLoader {
+    pub fn load(path: &str) -> Result<Self, LoaderError> {
+        let lib = Library::new(path)
+            .map_err(|e| LoaderError::Load(e.to_string()))?;
+        Ok(Self { lib })
+    }
+
+    pub fn get_plugin_info(&self) -> Result<(String, String), LoaderError> {
+        let name_fn: Symbol<unsafe extern "C" fn() -> *const c_char> =
+            self.lib.get(b"plugin_name")
+                .map_err(|e| LoaderError::Symbol("plugin_name".into(), e.to_string()))?;
+        let version_fn: Symbol<unsafe extern "C" fn() -> *const c_char> =
+            self.lib.get(b"plugin_version")
+                .map_err(|e| LoaderError::Symbol("plugin_version".into(), e.to_string()))?;
+
+        let name = unsafe {
+            CStr::from_ptr(name_fn()).to_string_lossy().into_owned()
+        };
+        let version = unsafe {
+            CStr::from_ptr(version_fn()).to_string_lossy().into_owned()
+        };
+
+        Ok((name, version))
+    }
+
+    pub fn init_plugin(&self, config_json: Option<&str>) -> Result<(), LoaderError> {
+        type InitFn = unsafe extern "C" fn(*const c_char) -> i32;
+        let init_fn: Symbol<InitFn> = self.lib.get(b"init")
+            .map_err(|e| LoaderError::Symbol("init".into(), e.to_string()))?;
+
+        let config_ptr = config_json.map(|s| s.as_ptr() as *const c_char);
+        let result = unsafe { init_fn(config_ptr.unwrap_or(std::ptr::null())) };
+
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(LoaderError::Init(result))
+        }
+    }
+
+    pub fn get_hook_fn(&self, hook: HookType) -> Result<*mut std::ffi::c_void, LoaderError> {
+        let name = hook.name();
+        let get_hook: Symbol<unsafe extern "C" fn(*const c_char) -> *mut std::ffi::c_void> =
+            self.lib.get(b"get_hook")
+                .map_err(|e| LoaderError::Symbol("get_hook".into(), e.to_string()))?;
+
+        let hook_name = name.as_ptr() as *const c_char;
+        let ptr = unsafe { get_hook(hook_name) };
+
+        if ptr.is_null() {
+            Err(LoaderError::HookNotFound(name.into()))
+        } else {
+            Ok(ptr)
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LoaderError {
+    #[error("Failed to load library: {0}")]
+    Load(String),
+    #[error("Failed to get symbol '{0}': {1}")]
+    Symbol(String, String),
+    #[error("Init returned error code: {0}")]
+    Init(i32),
+    #[error("Hook '{0}' not found")]
+    HookNotFound(String),
+}
