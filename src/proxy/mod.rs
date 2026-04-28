@@ -79,6 +79,64 @@ impl ProxyHttp for ProxyServer {
     ) {
         self.submitter.trigger(HookType::Logging, &mut ctx.plugin_ctx);
     }
+
+    async fn upstream_request_filter(
+        &self,
+        _session: &mut Session,
+        _upstream_request: &mut pingora::http::RequestHeader,
+        ctx: &mut Self::CTX,
+    ) -> Result<(), Box<Error>> {
+        let _ = self.filter_chain.call_hook(
+            HookType::UpstreamRequestFilter,
+            &ctx.plugin_ctx,
+        );
+        Ok(())
+    }
+
+    async fn upstream_response_filter(
+        &self,
+        _session: &mut Session,
+        _upstream_response: &mut pingora::http::ResponseHeader,
+        ctx: &mut Self::CTX,
+    ) -> Result<(), Box<Error>> {
+        let _ = self.filter_chain.call_hook(
+            HookType::UpstreamResponseFilter,
+            &ctx.plugin_ctx,
+        );
+        Ok(())
+    }
+
+    async fn proxy_upstream_filter(
+        &self,
+        session: &mut Session,
+        ctx: &mut Self::CTX,
+    ) -> Result<bool, Box<Error>> {
+        let result = self.filter_chain.call_hook(
+            HookType::ProxyUpstreamFilter,
+            &ctx.plugin_ctx,
+        );
+
+        match result {
+            HookResult::Skip => Ok(true),
+            HookResult::Continue => Ok(false),
+        }
+    }
+
+    fn upstream_response_body_filter(
+        &self,
+        _session: &mut Session,
+        body: &mut Option<bytes::Bytes>,
+        end_of_stream: bool,
+        ctx: &mut Self::CTX,
+    ) -> Result<Option<std::time::Duration>, Box<Error>> {
+        let _ = self.filter_chain.call_body_hook(
+            HookType::UpstreamResponseBodyFilter,
+            &ctx.plugin_ctx,
+            body,
+            end_of_stream,
+        );
+        Ok(None)
+    }
 }
 
 impl ProxyServer {
