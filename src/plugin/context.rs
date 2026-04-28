@@ -1,7 +1,7 @@
 use bytes::BytesMut;
 use std::collections::HashMap;
 use std::os::raw::c_char;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub enum TypedValueType {
 pub struct TypedValue {
     pub vtype: TypedValueType,
     pub str_val: Option<Box<str>>,
-    pub raw_val: Option<(Box<[u8]>, usize)>,
+    pub raw_val: Option<Box<[u8]>>,
     pub i64_val: Option<i64>,
     pub f64_val: Option<f64>,
 }
@@ -37,15 +37,15 @@ impl TypedValue {
 }
 
 pub struct PluginContext {
-    ctx_data: Mutex<HashMap<String, TypedValue>>,
-    response_body: Mutex<BytesMut>,
+    ctx_data: Arc<Mutex<HashMap<String, TypedValue>>>,
+    response_body: Arc<Mutex<BytesMut>>,
 }
 
 impl PluginContext {
     pub fn new() -> Self {
         Self {
-            ctx_data: Mutex::new(HashMap::new()),
-            response_body: Mutex::new(BytesMut::new()),
+            ctx_data: Arc::new(Mutex::new(HashMap::new())),
+            response_body: Arc::new(Mutex::new(BytesMut::new())),
         }
     }
 
@@ -80,6 +80,9 @@ impl PluginContext {
         body.to_vec()
     }
 }
+
+unsafe impl Send for PluginContext {}
+unsafe impl Sync for PluginContext {}
 
 #[repr(C)]
 pub struct PluginContextAPI {

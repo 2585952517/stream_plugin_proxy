@@ -2,12 +2,11 @@ mod config;
 mod plugin;
 mod proxy;
 
-use pingora::server::{Configuration, Server};
-use pingora::apps::HttpServer;
+use pingora::server::Server;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use stream_plugin_proxy::config::AppConfig;
-use stream_plugin_proxy::proxy::ProxyServer;
+use crate::config::AppConfig;
+use crate::proxy::ProxyServer;
 
 fn main() {
     tracing_subscriber::registry()
@@ -20,13 +19,10 @@ fn main() {
         .expect("Failed to load config");
 
     let proxy = ProxyServer::from_config(&config);
+    let service = proxy.create_service_with_name("stream_plugin_proxy");
 
     let mut server = Server::new(None).expect("Failed to create server");
+    server.add_service(service);
     server.bootstrap();
-
-    let mut app = HttpServer::new(proxy);
-    app.add_tcp("0.0.0.0:8080").expect("Failed to bind");
-
-    server.add_service(app);
     server.run_forever();
 }

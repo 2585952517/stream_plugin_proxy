@@ -1,8 +1,8 @@
-use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use super::hooks::{HookResult, HookType};
-use super::loader::PluginLoader;
+use super::loader::{HookFn, PluginLoader};
+use crate::plugin::context::PluginContext;
 
 #[derive(Clone)]
 pub struct FilterPlugin {
@@ -10,6 +10,9 @@ pub struct FilterPlugin {
     pub loader: Arc<PluginLoader>,
     pub hooks: Vec<HookType>,
 }
+
+unsafe impl Send for FilterPlugin {}
+unsafe impl Sync for FilterPlugin {}
 
 #[derive(Clone)]
 pub struct FilterChain {
@@ -21,53 +24,50 @@ impl FilterChain {
         Self { plugins }
     }
 
-    pub fn call_hook(&self, hook: HookType, ctx_ptr: *mut std::ffi::c_void) -> HookResult {
+    pub fn call_hook(&self, hook: HookType, ctx: &PluginContext) -> HookResult {
+        let ctx_ptr = ctx as *const PluginContext as *mut std::ffi::c_void;
+
         for plugin in &self.plugins {
             if !plugin.hooks.contains(&hook) {
                 continue;
             }
 
-            let result = self::safe_call(plugin, hook, ctx_ptr);
+            let hook_fn = match plugin.loader.get_hook_fn(hook) {
+                Ok(HookFn(f)) => f,
+                Err(e) => {
+                    tracing::error!(plugin = %plugin.name, hook = hook.name(), error = %e,
+                        "Failed to get hook function");
+                    return HookResult::Skip;
+                }
+            };
+
+            let result = unsafe { direct_call(hook, ctx_ptr, hook_fn) };
             match result {
-                HookResult::Skip => return HookResult::Skip,
-                HookResult::Continue => continue,
+                Ok(val) => return HookResult::from_i32(val),
+                Err(_) => {
+                    tracing::error!(plugin = %plugin.name, hook = hook.name(), "Plugin panicked");
+                    return HookResult::Skip;
+                }
             }
         }
         HookResult::Continue
     }
 }
 
-fn safe_call(plugin: &FilterPlugin, hook: HookType, ctx_ptr: *mut std::ffi::c_void) -> HookResult {
-    let hook_fn = match plugin.loader.get_hook_fn(hook) {
-        Ok(f) => f,
-        Err(e) => {
-            tracing::error!(plugin = %plugin.name, hook = hook.name(), error = %e,
-                "Failed to get hook function");
-            return HookResult::Skip;
-        }
-    };
-
-    let result = catch_unwind(|| {
+unsafe fn direct_call(hook: HookType, ctx_ptr: *mut std::ffi::c_void, hook_fn: *mut std::ffi::c_void) -> Result<i32, Box<dyn std::any::Any + Send>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match hook {
             HookType::RequestFilter | HookType::EarlyRequestFilter => {
                 type Fn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> i32;
-                let f: Fn = unsafe { std::mem::transmute(hook_fn) };
-                unsafe { f(ctx_ptr, std::ptr::null_mut()) }
+                let f: Fn = std::mem::transmute(hook_fn);
+                f(ctx_ptr, std::ptr::null_mut())
             },
             HookType::Logging => {
                 type Fn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, i32, *const std::os::raw::c_char) -> i32;
-                let f: Fn = unsafe { std::mem::transmute(hook_fn) };
-                unsafe { f(ctx_ptr, std::ptr::null_mut(), 0, std::ptr::null()) }
+                let f: Fn = std::mem::transmute(hook_fn);
+                f(ctx_ptr, std::ptr::null_mut(), 0, std::ptr::null())
             },
             _ => 0,
         }
-    });
-
-    match result {
-        Ok(val) => HookResult::from_i32(val),
-        Err(_) => {
-            tracing::error!(plugin = %plugin.name, hook = hook.name(), "Plugin panicked");
-            HookResult::Skip
-        }
-    }
+    }))
 }

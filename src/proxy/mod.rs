@@ -1,6 +1,11 @@
 use async_trait::async_trait;
-use pingora::proxy::{http_proxy, ProxyHttp};
+use pingora::proxy::{ProxyHttp, Session};
 use pingora::Error;
+use pingora::upstreams::peer::HttpPeer;
+use pingora::proxy::http_proxy_service;
+use pingora::proxy::http_proxy_service_with_name;
+use pingora::services::Service;
+use pingora::server::configuration::ServerConf;
 use std::sync::Arc;
 
 use crate::plugin::context::PluginContext;
@@ -8,45 +13,71 @@ use crate::plugin::filter_chain::{FilterChain, FilterPlugin};
 use crate::plugin::hooks::{HookResult, HookType};
 use crate::plugin::submitter::{SubmitPlugin, Submitter};
 use crate::config::AppConfig;
-use crate::proxy::session::ProxySession;
 
 pub struct ProxyServer {
     pub filter_chain: FilterChain,
     pub submitter: Submitter,
+    pub upstream_host: String,
+    pub upstream_port: u16,
+}
+
+pub struct ProxyContext {
+    pub plugin_ctx: PluginContext,
+}
+
+impl Clone for ProxyContext {
+    fn clone(&self) -> Self {
+        ProxyContext {
+            plugin_ctx: PluginContext::new(),
+        }
+    }
 }
 
 #[async_trait]
 impl ProxyHttp for ProxyServer {
-    type Session = ProxySession;
+    type CTX = ProxyContext;
 
-    fn new_session(&self, _session: pingora::proxy::Session) -> Self::Session {
-        ProxySession::new()
-    }
-
-    async fn request_filter(&self, session: &mut Self::Session) -> Result<(), Error> {
-        let ctx = PluginContext::new();
-        session.set_plugin_context(ctx);
-
-        let result = self.filter_chain.call_hook(
-            HookType::RequestFilter,
-            session.plugin_context().as_ptr() as *mut std::ffi::c_void
-        );
-
-        match result {
-            HookResult::Skip => Err(Error::new(
-                pingora::ErrorType::CustomError("Plugin filtered request".to_string()),
-                "",
-                None,
-            )),
-            HookResult::Continue => Ok(()),
+    fn new_ctx(&self) -> Self::CTX {
+        ProxyContext {
+            plugin_ctx: PluginContext::new(),
         }
     }
 
-    async fn logging(&self, session: &mut Self::Session, _error: Option<Error>) {
-        self.submitter.trigger(
-            HookType::Logging,
-            session.plugin_context().as_ptr() as *mut std::ffi::c_void
+    async fn upstream_peer(
+        &self,
+        _session: &mut Session,
+        _ctx: &mut Self::CTX,
+    ) -> Result<Box<HttpPeer>, Box<Error>> {
+        let addr = format!("{}:{}", self.upstream_host, self.upstream_port);
+        Ok(Box::new(HttpPeer::new(addr, false, "upstream".to_string())))
+    }
+
+    async fn request_filter(
+        &self,
+        session: &mut Session,
+        ctx: &mut Self::CTX,
+    ) -> Result<bool, Box<Error>> {
+        let result = self.filter_chain.call_hook(
+            HookType::RequestFilter,
+            &mut ctx.plugin_ctx,
         );
+
+        match result {
+            HookResult::Skip => {
+                session.respond_error(403).await?;
+                Ok(true)
+            }
+            HookResult::Continue => Ok(false),
+        }
+    }
+
+    async fn logging(
+        &self,
+        _session: &mut Session,
+        _e: Option<&Error>,
+        ctx: &mut Self::CTX,
+    ) {
+        self.submitter.trigger(HookType::Logging, &mut ctx.plugin_ctx);
     }
 }
 
@@ -55,7 +86,7 @@ impl ProxyServer {
         let filter_plugins: Vec<FilterPlugin> = config.filter_chain.iter()
             .filter_map(|cfg| {
                 let loader = Arc::new(
-                    libloading::Library::new(&cfg.path)
+                    crate::plugin::loader::PluginLoader::new(&cfg.path)
                         .expect(&format!("Failed to load plugin: {}", cfg.name))
                 );
                 let hooks: Vec<HookType> = cfg.hooks.iter()
@@ -68,7 +99,7 @@ impl ProxyServer {
         let submit_plugins: Vec<SubmitPlugin> = config.submit_plugins.iter()
             .filter_map(|cfg| {
                 let loader = Arc::new(
-                    libloading::Library::new(&cfg.path)
+                    crate::plugin::loader::PluginLoader::new(&cfg.path)
                         .expect(&format!("Failed to load submit plugin: {}", cfg.name))
                 );
                 let hooks: Vec<HookType> = cfg.hooks.iter()
@@ -81,6 +112,18 @@ impl ProxyServer {
         Self {
             filter_chain: FilterChain::new(filter_plugins),
             submitter: Submitter::new(submit_plugins),
+            upstream_host: config.upstream.host.clone(),
+            upstream_port: config.upstream.port,
         }
+    }
+
+    pub fn create_service(self) -> impl Service + Send + Sync + 'static {
+        let conf = Arc::new(ServerConf::default());
+        http_proxy_service(&conf, self)
+    }
+
+    pub fn create_service_with_name(self, name: &'static str) -> impl Service + Send + Sync + 'static {
+        let conf = Arc::new(ServerConf::default());
+        http_proxy_service_with_name(&conf, self, name)
     }
 }

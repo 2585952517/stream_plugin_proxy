@@ -1,15 +1,18 @@
-use std::panic::catch_unwind;
-use std::sync::Arc;
+use std::thread;
 
 use super::hooks::HookType;
-use super::loader::PluginLoader;
+use super::loader::{HookFn, PluginLoader};
+use crate::plugin::context::PluginContext;
 
 #[derive(Clone)]
 pub struct SubmitPlugin {
     pub name: String,
-    pub loader: Arc<PluginLoader>,
+    pub loader: std::sync::Arc<PluginLoader>,
     pub hooks: Vec<HookType>,
 }
+
+unsafe impl Send for SubmitPlugin {}
+unsafe impl Sync for SubmitPlugin {}
 
 pub struct Submitter {
     pub plugins: Vec<SubmitPlugin>,
@@ -20,7 +23,7 @@ impl Submitter {
         Self { plugins }
     }
 
-    pub fn trigger(&self, hook: HookType, ctx_ptr: *mut std::ffi::c_void) {
+    pub fn trigger(&self, hook: HookType, _ctx: &PluginContext) {
         for plugin in &self.plugins {
             if !plugin.hooks.contains(&hook) {
                 continue;
@@ -34,21 +37,30 @@ impl Submitter {
                 }
             };
 
-            let ctx = ctx_ptr;
-            std::thread::spawn(move || {
-                let _ = catch_unwind_ignore(|| {
-                    type Fn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> i32;
-                    let f: Fn = unsafe { std::mem::transmute(hook_fn) };
-                    unsafe { let _ = f(ctx, std::ptr::null_mut()); }
+            let plugin_name = plugin.name.clone();
+            let hook_type = hook;
+
+            let _ = thread::Builder::new()
+                .name(plugin_name)
+                .spawn(move || {
+                    unsafe { run_hook(hook_type, hook_fn); }
                 });
-            });
         }
     }
 }
 
-fn catch_unwind_ignore<F, R>(f: F) -> Option<R>
-where
-    F: FnOnce() -> R + std::panic::UnwindSafe,
-{
-    catch_unwind(f).ok()
+unsafe fn run_hook(hook: HookType, hook_fn: HookFn) {
+    match hook {
+        HookType::RequestFilter | HookType::EarlyRequestFilter => {
+            type Fn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> i32;
+            let f: Fn = std::mem::transmute(hook_fn);
+            let _ = f(std::ptr::null_mut(), std::ptr::null_mut());
+        },
+        HookType::Logging => {
+            type Fn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, i32, *const std::os::raw::c_char) -> i32;
+            let f: Fn = std::mem::transmute(hook_fn);
+            let _ = f(std::ptr::null_mut(), std::ptr::null_mut(), 0, std::ptr::null());
+        },
+        _ => {}
+    }
 }

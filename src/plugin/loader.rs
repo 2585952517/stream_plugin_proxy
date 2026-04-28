@@ -9,18 +9,18 @@ pub struct PluginLoader {
 }
 
 impl PluginLoader {
-    pub fn load(path: &str) -> Result<Self, LoaderError> {
-        let lib = Library::new(path)
+    pub fn new(path: &str) -> Result<Self, LoaderError> {
+        let lib = unsafe { Library::new(path) }
             .map_err(|e| LoaderError::Load(e.to_string()))?;
         Ok(Self { lib })
     }
 
     pub fn get_plugin_info(&self) -> Result<(String, String), LoaderError> {
         let name_fn: Symbol<unsafe extern "C" fn() -> *const c_char> =
-            self.lib.get(b"plugin_name")
+            unsafe { self.lib.get(b"plugin_name") }
                 .map_err(|e| LoaderError::Symbol("plugin_name".into(), e.to_string()))?;
         let version_fn: Symbol<unsafe extern "C" fn() -> *const c_char> =
-            self.lib.get(b"plugin_version")
+            unsafe { self.lib.get(b"plugin_version") }
                 .map_err(|e| LoaderError::Symbol("plugin_version".into(), e.to_string()))?;
 
         let name = unsafe {
@@ -35,7 +35,7 @@ impl PluginLoader {
 
     pub fn init_plugin(&self, config_json: Option<&str>) -> Result<(), LoaderError> {
         type InitFn = unsafe extern "C" fn(*const c_char) -> i32;
-        let init_fn: Symbol<InitFn> = self.lib.get(b"init")
+        let init_fn: Symbol<InitFn> = unsafe { self.lib.get(b"init") }
             .map_err(|e| LoaderError::Symbol("init".into(), e.to_string()))?;
 
         let config_ptr = config_json.map(|s| s.as_ptr() as *const c_char);
@@ -48,10 +48,10 @@ impl PluginLoader {
         }
     }
 
-    pub fn get_hook_fn(&self, hook: HookType) -> Result<*mut std::ffi::c_void, LoaderError> {
+    pub fn get_hook_fn(&self, hook: HookType) -> Result<HookFn, LoaderError> {
         let name = hook.name();
         let get_hook: Symbol<unsafe extern "C" fn(*const c_char) -> *mut std::ffi::c_void> =
-            self.lib.get(b"get_hook")
+            unsafe { self.lib.get(b"get_hook") }
                 .map_err(|e| LoaderError::Symbol("get_hook".into(), e.to_string()))?;
 
         let hook_name = name.as_ptr() as *const c_char;
@@ -60,7 +60,7 @@ impl PluginLoader {
         if ptr.is_null() {
             Err(LoaderError::HookNotFound(name.into()))
         } else {
-            Ok(ptr)
+            Ok(HookFn(ptr))
         }
     }
 }
@@ -76,3 +76,11 @@ pub enum LoaderError {
     #[error("Hook '{0}' not found")]
     HookNotFound(String),
 }
+
+unsafe impl Send for LoaderError {}
+unsafe impl Sync for LoaderError {}
+
+pub struct HookFn(pub *mut std::ffi::c_void);
+
+unsafe impl Send for HookFn {}
+unsafe impl Sync for HookFn {}
