@@ -1,11 +1,12 @@
 filter_chain:
-  - name: auth
-    path: ./plugins/libauth.so
+  - name: sample
+    path: ./plugins/libsample.so
     hooks:
       - request_filter
+      - response_body_filter
 
-submit_plugins:
-  - name: logger
-    path: ./plugins/liblogger.so
-    hooks:
-      - logging
+submit_plugins: []
+
+upstream:
+  host: "127.0.0.1"
+  port: 8080
