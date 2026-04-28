@@ -2,7 +2,11 @@ mod config;
 mod plugin;
 mod proxy;
 
+use std::sync::Arc;
+
+use pingora::proxy::http_proxy_service_with_name;
 use pingora::server::Server;
+use pingora::server::configuration::ServerConf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::config::AppConfig;
@@ -23,10 +27,16 @@ fn main() {
         }
     };
 
-    tracing::info!(host = %config.upstream.host, port = %config.upstream.port, "Starting proxy");
+    tracing::info!(
+        listen = %config.listen.addr,
+        upstream = %format!("{}:{}", config.upstream.host, config.upstream.port),
+        "Starting proxy"
+    );
 
     let proxy = ProxyServer::from_config(&config);
-    let service = proxy.create_service_with_name("stream_plugin_proxy");
+    let conf = Arc::new(ServerConf::default());
+    let mut service = http_proxy_service_with_name(&conf, proxy, "stream_plugin_proxy");
+    service.add_tcp(&config.listen.addr);
 
     let mut server = match Server::new(None) {
         Ok(s) => s,

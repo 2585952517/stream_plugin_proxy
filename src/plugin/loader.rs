@@ -59,8 +59,8 @@ impl PluginLoader {
             unsafe { self.lib.get(b"get_hook") }
                 .map_err(|e| LoaderError::Symbol("get_hook".into(), e.to_string()))?;
 
-        let hook_name = name.as_ptr() as *const c_char;
-        let ptr = unsafe { get_hook(hook_name) };
+        let hook_name = std::ffi::CString::new(name).expect("hook name has no null bytes");
+        let ptr = unsafe { get_hook(hook_name.as_ptr()) };
 
         if ptr.is_null() {
             Err(LoaderError::HookNotFound(name.into()))

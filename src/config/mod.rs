@@ -18,7 +18,20 @@ pub struct SubmitPluginConfig {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+pub struct ListenConfig {
+    pub addr: String,
+}
+
+impl Default for ListenConfig {
+    fn default() -> Self {
+        Self { addr: "0.0.0.0:6188".to_string() }
+    }
+}
+
+#[derive(Debug, Deserialize, Clone)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub listen: ListenConfig,
     #[serde(default)]
     pub filter_chain: Vec<FilterPluginConfig>,
     #[serde(default)]

@@ -81,6 +81,7 @@ impl FilterChain {
 
     pub fn call_body_hook(&self, hook: HookType, ctx: &PluginContext, body: &mut Option<Bytes>, end_of_stream: bool) -> HookResult {
         let ctx_ptr = ctx as *const PluginContext as *mut std::ffi::c_void;
+        tracing::debug!(hook = hook.name(), body_len = body.as_ref().map(|b| b.len()), eos = end_of_stream, "call_body_hook invoked");
 
         for plugin in &self.plugins {
             if !plugin.hooks.contains(&hook) {
