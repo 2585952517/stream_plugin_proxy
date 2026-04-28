@@ -43,12 +43,28 @@ impl Default for UpstreamConfig {
 }
 
 impl AppConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for plugin in &self.filter_chain {
+            if !std::path::Path::new(&plugin.path).exists() {
+                return Err(ConfigError::PluginNotFound(plugin.path.clone()));
+            }
+        }
+        for plugin in &self.submit_plugins {
+            if !std::path::Path::new(&plugin.path).exists() {
+                return Err(ConfigError::PluginNotFound(plugin.path.clone()));
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
         let path = path.into();
         let content = std::fs::read_to_string(&path)
             .map_err(|e| ConfigError::Io(e.to_string()))?;
-        serde_yaml::from_str(&content)
-            .map_err(|e| ConfigError::Parse(e.to_string()))
+        let config: AppConfig = serde_yaml::from_str(&content)
+            .map_err(|e| ConfigError::Parse(e.to_string()))?;
+        config.validate()?;
+        Ok(config)
     }
 }
 
@@ -58,4 +74,6 @@ pub enum ConfigError {
     Io(String),
     #[error("Parse error: {0}")]
     Parse(String),
+    #[error("Plugin not found: {0}")]
+    PluginNotFound(String),
 }
