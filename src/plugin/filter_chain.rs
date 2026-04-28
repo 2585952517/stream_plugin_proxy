@@ -6,9 +6,6 @@ use super::hooks::{HookResult, HookType};
 use super::loader::PluginLoader;
 use crate::plugin::context::PluginContext;
 
-unsafe extern "C" {
-    fn free(ptr: *mut std::ffi::c_void);
-}
 
 pub struct FilterPlugin {
     pub name: String,
@@ -144,11 +141,12 @@ unsafe fn direct_body_call(
         match hook {
             HookType::RequestBodyFilter | HookType::UpstreamResponseBodyFilter | HookType::ResponseBodyFilter => {
                 type Fn = unsafe extern "C" fn(
-                    *mut std::ffi::c_void,
-                    *mut std::ffi::c_void,
-                    *mut *mut u8,
-                    *mut usize,
-                    i32,
+                    *mut std::ffi::c_void,  // ctx
+                    *mut std::ffi::c_void,  // session
+                    *mut *mut u8,           // body_ptr (in/out)
+                    *mut usize,             // body_len (in/out)
+                    *mut Option<unsafe extern "C" fn(*mut std::ffi::c_void)>, // free_fn (out)
+                    i32,                    // eos
                 ) -> i32;
                 let f: Fn = unsafe { std::mem::transmute(hook_fn) };
 
@@ -160,15 +158,14 @@ unsafe fn direct_body_call(
 
                 let mut out_ptr = ptr;
                 let mut out_len = len;
+                let mut free_fn: Option<unsafe extern "C" fn(*mut std::ffi::c_void)> = None;
                 let eos = if end_of_stream { 1 } else { 0 };
 
-                let result = unsafe { f(ctx_ptr, std::ptr::null_mut(), &mut out_ptr, &mut out_len, eos) };
+                let result = unsafe { f(ctx_ptr, std::ptr::null_mut(), &mut out_ptr, &mut out_len, &mut free_fn, eos) };
 
                 if !out_ptr.is_null() && out_len > 0 {
                     let data = unsafe { std::slice::from_raw_parts(out_ptr, out_len).to_vec() };
-                    // Free the C-heap buffer allocated by the plugin (e.g. C.CBytes in Go).
-                    // Only free if the plugin wrote a new pointer; the original ptr belongs to Bytes.
-                    if out_ptr != ptr {
+                    if let Some(free) = free_fn {
                         unsafe { free(out_ptr as *mut std::ffi::c_void) };
                     }
                     *body = Some(Bytes::from(data));
