@@ -1,0 +1,11 @@
+filter_chain:
+  - name: auth
+    path: ./plugins/libauth.so
+    hooks:
+      - request_filter
+
+submit_plugins:
+  - name: logger
+    path: ./plugins/liblogger.so
+    hooks:
+      - logging

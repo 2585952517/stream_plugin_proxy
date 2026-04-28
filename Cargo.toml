@@ -1,0 +1,19 @@
+[package]
+name = "stream_plugin_proxy"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pingora = { version = "0.8.0", features = ["proxy"] }
+async-trait = "0.1"
+libloading = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+bytes = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3.0"
